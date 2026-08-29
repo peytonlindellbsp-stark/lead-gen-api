@@ -1,0 +1,157 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+model Lead {
+  id              String   @id @default(cuid())
+  businessName    String
+  phone           String?
+  address         String?
+  city            String?
+  state           String?
+  businessType    String
+  website         String?
+  email           String?
+  emailSource     String?  // "site_scrape" | "hunter" | null
+  reviewCount     Int?
+  priceLevel      String?  // "$" | "$$" | "$$$" | "$$$$"
+  weeklyHoursOpen Int?
+  estRevenueLow   Int?     // modeled annual revenue range, from paid lookup
+  estRevenueHigh  Int?
+  estCardVolume   Int?     // estRevenue x category card-share, monthly
+  feePainScore    Int?     // 0-100, "switching pain" from fixed per-txn fees
+  paymentComplaintSignal Boolean @default(false) // reviews mention card/payment friction -- timing signal
+  riskTier        String?  // "low" | "medium" | "high" -- see lib/riskTier.ts
+  keepPct         Int?     // our estimated profit split at this risk tier
+  pricingAngle    String?  // "dual" | "fixed" -- which pitch fits this lead
+  ownerName       String?
+  ownerEntity     String?  // LLC/corp name from SOS filing
+  ownerId         String?
+  owner           Owner?   @relation(fields: [ownerId], references: [id])
+  priority        String?  // "H" | "M" | "L"
+  source          String?  // "google_places" | "yelp" | "referral" | "bulk_import"
+  referredByClient String? // set when source is "referral" -- which existing client referred them
+  referralPartnerId String?
+  referralPartner ReferralPartner? @relation(fields: [referralPartnerId], references: [id])
+  repId           String?
+  rep             Rep?     @relation(fields: [repId], references: [id])
+  placeId         String?  @unique
+  status          String   @default("new") // new | contacted | responded | client | dead
+  runId           String?
+  run             Run?     @relation(fields: [runId], references: [id])
+  drafts          EmailDraft[]
+  account         Account?
+  createdAt       DateTime @default(now())
+
+  @@index([businessType, state])
+  @@index([riskTier])
+}
+
+// A person found via business-filing lookups, potentially linked to
+// several Leads -- this is the "whale" detector: portfolioSize > 1 means
+// prioritize hard, one conversation covers every linked location.
+model Owner {
+  id            String   @id @default(cuid())
+  name          String
+  matchKey      String   @unique // normalized name+address used for clustering
+  portfolioSize Int      @default(1)
+  leads         Lead[]
+  createdAt     DateTime @default(now())
+}
+
+// Every drafted outreach email -- always starts as "pending_review" so a
+// human signs off before anything sends, per the plan.
+model EmailDraft {
+  id          String   @id @default(cuid())
+  leadId      String
+  lead        Lead     @relation(fields: [leadId], references: [id])
+  kind        String   // "cold_open" | "follow_up" | "objection_response"
+  subject     String
+  body        String   @db.Text
+  framework   String?  // which persuasion angle was used, for tracking what works
+  status      String   @default("pending_review") // pending_review | approved | sent | rejected
+  outcome     String?  // "no_response" | "replied" | "booked" | "closed" -- set later, feeds framework performance
+  repliedTone String?  // set when replying to a prospect, for tone-matching
+  createdAt   DateTime @default(now())
+}
+
+// A sales rep. Starts as just the two co-owners -- exists now so
+// attribution and commission-split tracking don't need retrofitting once
+// a third person joins.
+model Rep {
+  id            String   @id @default(cuid())
+  name          String
+  overridePct   Int?     // % override this rep earns on deals closed by reps they brought on
+  managerId     String?
+  manager       Rep?     @relation("RepHierarchy", fields: [managerId], references: [id])
+  reports       Rep[]    @relation("RepHierarchy")
+  leads         Lead[]
+  createdAt     DateTime @default(now())
+}
+
+// Permanent do-not-contact list. Checked before every send, entries never
+// auto-expire.
+model Suppression {
+  id        String   @id @default(cuid())
+  email     String?  @unique
+  domain    String?
+  reason    String   // "opted_out" | "bounced" | "manual"
+  createdAt DateTime @default(now())
+}
+
+// Accountants / bookkeepers / POS vendors -- referred leads flow through
+// the same qualification pipeline as sourced ones instead of living
+// untracked in someone's inbox.
+model ReferralPartner {
+  id        String   @id @default(cuid())
+  name      String
+  type      String   // "accountant" | "bookkeeper" | "pos_vendor" | "other"
+  contact   String?
+  notes     String?
+  leads     Lead[]
+  createdAt DateTime @default(now())
+}
+
+// A closed deal. Separate from Lead so post-close tracking (upsell,
+// renegotiation, churn risk) has its own lifecycle.
+model Account {
+  id                String    @id @default(cuid())
+  leadId            String    @unique
+  lead              Lead      @relation(fields: [leadId], references: [id])
+  closedAt          DateTime  @default(now())
+  actualMonthlyVolume Int?    // real volume once statements come in -- compare vs estCardVolume
+  pricingModel      String?   // "dual" | "fixed"
+  hasHardwareUpgrade Boolean  @default(false)
+  hasGiftCards      Boolean   @default(false)
+  hasAtm            Boolean   @default(false)
+  fastFunding       Boolean   @default(false)
+  churnRiskScore    Int?      // 0-100, higher = more at risk, see lib/retention.ts
+  lastCheckedAt     DateTime?
+  status            String    @default("active") // active | at_risk | churned
+}
+
+
+
+model Run {
+  id           String    @id @default(cuid())
+  industry     String
+  region       String
+  status       String    @default("running") // running | done | error
+  leadsFound   Int       @default(0)
+  log          String?   @db.Text
+  startedAt    DateTime  @default(now())
+  finishedAt   DateTime?
+  leads        Lead[]
+}
+
+// Names/keywords that mark a listing as a chain -> excluded.
+// Seed this with your Summary tab's known chains (Starbucks, Shell, etc.)
+model ChainExclusion {
+  id   String @id @default(cuid())
+  name String @unique
+}
