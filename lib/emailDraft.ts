@@ -50,7 +50,7 @@ Rules:
 Respond ONLY as JSON: {"subject": "...", "body": "..."}`;
 
   const res = await anthropic.messages.create({
-    model: "claude-sonnet-4-6",
+        model: process.env.ANTHROPIC_MODEL || "claude-sonnet-5-5",
     max_tokens: 500,
     messages: [{ role: "user", content: prompt }],
   });
@@ -95,7 +95,7 @@ the pitch from scratch. One clear next step. Under 100 words.
 Respond ONLY as JSON: {"subject": "...", "body": "..."}`;
 
   const res = await anthropic.messages.create({
-    model: "claude-sonnet-4-6",
+        model: process.env.ANTHROPIC_MODEL || "claude-sonnet-5-5",
     max_tokens: 400,
     messages: [{ role: "user", content: prompt }],
   });
